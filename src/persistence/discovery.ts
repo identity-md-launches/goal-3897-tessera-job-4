@@ -137,6 +137,11 @@ function modelNames(record: StoredRevision["record"]): string[] {
 /** Only names describe heads. Edges belong to the exact revision that recorded them. */
 export function projectDiscovery(row: StoredRevision): DiscoveryProjection {
   const { sequence, subjectId, revisionId, record } = row;
+  // The structural append port can store JSON scalars, including null.
+  // Only an object can supply canonical name or reference fields.
+  if (record === null || typeof record !== "object" || Array.isArray(record)) {
+    return { names: { exact: [], insensitive: [] }, links: [] };
+  }
   const names = modelNames(record);
   const keys = (match: NameMatch) => [...new Set(names.map(name => modelNameKey(name, match)))];
   return {

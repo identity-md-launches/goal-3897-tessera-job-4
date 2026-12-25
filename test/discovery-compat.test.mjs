@@ -64,6 +64,23 @@ test("regression: the pinned base's partial model row is appended and discovered
   });
 });
 
+test("structural null and scalar records remain readable without inferred names or links", async () => {
+  const store = createMemoryStore();
+  const values = [null, false, 42, "Alias", ["Alias"]];
+  const rows = values.map((record, i) => ({
+    ...row({ ...partial, modelId: id("model", i + 1), revisionId: id("revision", i + 1) }, i + 1),
+    record, sha256: canonicalDigest(record),
+  }));
+  await store.transact(tx => tx.appendRevisions(rows));
+  assert.deepEqual((await query(store, type)).items, rows);
+  for (const stored of rows) {
+    assert.deepEqual(projectDiscovery(stored), { names: { exact: [], insensitive: [] }, links: [] });
+    assert.deepEqual((await query(store, { kind: "head", id: stored.subjectId })).items, [stored]);
+    assert.deepEqual((await query(store, { kind: "outbound", targetKind: "subject", id: stored.subjectId })).items, []);
+  }
+  for (const name of ["null", "false", "42", "Alias"]) assert.deepEqual(await find(store, name), []);
+});
+
 test("mixed and non-array alternativeNames and a non-string name index only the string entries", async () => {
   const mixed = {
     ...partial, modelId: id("model", 1), revisionId: id("revision", 1), name: 42,

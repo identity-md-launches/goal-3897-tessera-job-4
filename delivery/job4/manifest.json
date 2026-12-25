@@ -1,0 +1,158 @@
+{
+  "base": {
+    "commit": "6edf37569d49f2f3fce18c3f9250a36b40b52e55",
+    "tree": "e75c05e7d82a05134905843a507532f90ca0eef7"
+  },
+  "product": {
+    "commit": "351c5de4f2144a3786ded594c7c554facaae0285",
+    "tree": "070fe14ef3ae5d744c875d924e8a97844518dedd",
+    "parent": "6edf37569d49f2f3fce18c3f9250a36b40b52e55",
+    "changedFiles": [
+      "docs/persistence/README.md",
+      "package-lock.json",
+      "package.json",
+      "src/cli/inspect-options.ts",
+      "src/cli/inspect.ts",
+      "src/persistence/contracts.ts",
+      "src/persistence/discovery-memory.ts",
+      "src/persistence/discovery.ts",
+      "src/persistence/index.ts",
+      "src/persistence/memory-store.ts",
+      "src/persistence/postgres/discovery.ts",
+      "src/persistence/postgres/index.ts",
+      "src/persistence/postgres/migrations.ts",
+      "src/persistence/postgres/rows.ts",
+      "src/persistence/references.ts",
+      "test/discovery-compat.test.mjs",
+      "test/discovery-memory.test.mjs",
+      "test/discovery-postgres.test.mjs",
+      "test/discovery-references.test.mjs",
+      "test/inspect-options.test.mjs",
+      "test/inspect.test.mjs",
+      "test/persistence-postgres.test.mjs",
+      "test/postgres/conformance.test.mjs",
+      "test/support/persistence/conformance.mjs",
+      "test/support/persistence/discovery-conformance.mjs",
+      "test/toolchain.test.mjs"
+    ]
+  },
+  "artifacts": [
+    {
+      "path": "delivery/job4/tessera-job4.bundle",
+      "bytes": 53253,
+      "sha256": "b4b4dea514159b478bf52aa9ba099a12c65b0f5d4684b85c22c1403dd0b56ad3"
+    },
+    {
+      "path": "delivery/job4/tessera-job4.patch",
+      "bytes": 163737,
+      "sha256": "1b00378820e4ecdde846907916b7344bb7f5f87c1cd1f9d90cbe236bee239982"
+    },
+    {
+      "path": "delivery/job4/SHA256SUMS",
+      "bytes": 171,
+      "sha256": "9cc767332902dd705533e7cb9c7f6804d8560c0b7f5bb808efbea06e24c9fe01"
+    }
+  ],
+  "runtime": {
+    "node": "24.21.0",
+    "npm": "11.19.0",
+    "server_version": "16.14",
+    "fixture": "@embedded-postgres/linux-x64@16.14.0-beta.17"
+  },
+  "checks": [
+    {
+      "target": "Product",
+      "command": "TESSERA_STRICT_RUNTIME=1 npm run check",
+      "exitCode": 1,
+      "tests": 1203,
+      "pass": 1202,
+      "fail": 1,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    },
+    {
+      "target": "Product",
+      "command": "npm run test:postgres",
+      "exitCode": 0,
+      "tests": 61,
+      "pass": 61,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    },
+    {
+      "target": "Product",
+      "command": "node --test test/discovery*.test.mjs test/inspect*.test.mjs",
+      "exitCode": 0,
+      "tests": 62,
+      "pass": 62,
+      "fail": 0,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    },
+    {
+      "target": "Product",
+      "command": "node --test test/pg-client-socket.test.mjs",
+      "exitCode": 1,
+      "tests": 1,
+      "pass": 0,
+      "fail": 1,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    },
+    {
+      "target": "Base",
+      "command": "node --test test/pg-client-socket.test.mjs",
+      "exitCode": 1,
+      "tests": 1,
+      "pass": 0,
+      "fail": 1,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    },
+    {
+      "target": "Base",
+      "command": "TESSERA_STRICT_RUNTIME=1 npm run check",
+      "exitCode": 1,
+      "tests": 1099,
+      "pass": 1098,
+      "fail": 1,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    },
+    {
+      "target": "Product (fixture unavailable on first attempt)",
+      "command": "npm run test:postgres",
+      "exitCode": 1,
+      "tests": 61,
+      "pass": 0,
+      "fail": 61,
+      "skipped": 0,
+      "cancelled": 0,
+      "todo": 0
+    }
+  ],
+  "index": "Memory uses ordered postings and binary search. PostgreSQL migration v2 adds history and head-type indexes, normalized model name keys, directional links with field pointers, and a freshness row. It backfills in batches of 100. Both adapters derive entries from revisions in the same transaction, including on import. Only current heads contribute names. Links retain historical occurrences.",
+  "pagination": "Pages default to 25 and accept 1 through 100. An exclusive query-bound cursor resumes by ascending sequence and, for links, occurrence ordinal. One extra item determines continuation.",
+  "dependencies": "No new application or development dependencies. Vendored offline install. The supplied package and lockfile overlay registers inspect and preserves verify. Migration v1 matches the base.",
+  "limits": [
+    "The unchanged test/pg-client-socket.test.mjs:1:1 fails with a native Node assertion in InternalCallbackScope::Close (execution_async_id). The isolated suite fails on the base and product. No assertions were disabled and no suites were excluded from the strict run.",
+    "The initial disposable server did not persist across commands. All 61 live tests failed on that attempt. Starting the fixture and running the full suite in one command resolved the connection refusal.",
+    "Cursors resume a query across pages without freezing concurrent writes. Archive inspection validates the bounded export and builds a temporary index per invocation. Archive freshness is the last source ledger commit time, not a retrieval time.",
+    "Independent review of the frozen commit is pending. No severity findings are available yet. No hosted CI result is claimed."
+  ],
+  "independentReview": "pending",
+  "verification": {
+    "bundlePrerequisite": "6edf37569d49f2f3fce18c3f9250a36b40b52e55",
+    "bundleRef": "refs/heads/job4",
+    "bundleReplayTree": "070fe14ef3ae5d744c875d924e8a97844518dedd",
+    "patchReplayTree": "070fe14ef3ae5d744c875d924e8a97844518dedd",
+    "checksumsVerified": true
+  }
+}
