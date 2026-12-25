@@ -1,0 +1,87 @@
+I wrote no part of frozen commit F. I independently reconstructed and reviewed it, including the retry fixture. My changes are this review and its identical Markdown result. I made no product edits or pushes.
+
+# Tessera Job 4 — store and upgrade review
+
+**No critical or high findings. One medium and one low finding remain.** H1 and M1 did not reproduce on F. I would address the live inbound query plan before signing off on the bounded-read requirement. L2 is partially resolved. I reproduced silent omissions only after out-of-band damage. The full strict check also has a socket test failure shared with the parent.
+
+## Medium — inbound lookup can scan an unrelated prefix proportional to store size
+
+**Locations.** `src/persistence/postgres/discovery.ts:237-243`, `src/persistence/postgres/migrations.ts:72-80`, `test/discovery-postgres.test.mjs:123-150`.
+
+**Impact.** Results were correct, but PostgreSQL 17.5 could satisfy the ordering with the outbound primary key and apply the inbound target as a filter. The page size bounds matches, while the rows examined before reaching the page can grow with the store. This matters when successive blocks of records cite different sources.
+
+**Reproduction.** On a fresh F database insert N distinct model heads in batches of 250 via the store. Give each a unique revision, name and model ID, a common alias and just one source. Use source A for the first half and B for the rest. ANALYZE the revision, head, link, name and discovery tables. With default planner settings capture the actual first subject-inbound query for B and replay with its parameters under `EXPLAIN (ANALYZE, FORMAT JSON)`. The position is (0, 0) and the SQL limit is 26 for a 25-item page.
+
+| N | Plan on links | Rows removed by filter for B | Rows returned by SQL |
+|---:|---|---:|---:|
+| 5,000 | Index Scan on `tessera_links_pkey` | 2,500 | 26 |
+| 10,000 | Index Scan on `tessera_links_pkey` | 5,000 | 26 |
+
+The query for A filtered out zero rows in both runs. The index on (target kind, target key, sequence, ordinal) exists. The PGlite tests demonstrate an available seek on their distribution and cannot guarantee this plan on a live server.
+
+**Remedy.** Add a live regression with clustered targets that checks filter work, first pages and continuations. Give inbound ordering a target-specific access path that does not compete with the global ordering. In a scratch-only experiment I added an expression index on `(target_kind, target_key, (sequence + 0), ordinal)` and used the identical expression in the tuple comparison and ORDER BY. PostgreSQL chose that target index with no reported rows filtered and identical results at 10,000 rows on both first and continuation pages. This illustrates the effect of separating the orderings. Consider a dedicated inbound projection keyed by target for a less planner-dependent solution. Merely including `field` in a covering index left 5,000 filtered rows before VACUUM. It produced an index-only seek after VACUUM ANALYZE. Recheck across data distributions and planner versions before selecting a fix. No candidate change was applied to F.
+
+## Low — L2, silent omissions after out-of-band damage
+
+**Locations.** `src/persistence/postgres/discovery.ts:156-171,179-195,224-255`, `src/persistence/postgres/migrations.ts:175-186`.
+
+**Impact.** The freshness check compares the last stored sequence to the indexed sequence. It cannot establish that every posting or head exists. Name and inbound reads validate the entries they find. Type queries start with the heads that remain. A missing entry can therefore yield “not in this store” despite a matching stored record. This required direct database changes in my tests.
+
+**Reproduction on PGlite.** Store revisions 1 and 2 of one model and revision 3 of another. Give revision 2 alias `Straße` and a predecessor link to revision 1. Verify both queries find sequence 2. Save the index metadata.
+
+1. Delete the link at `sequence=2 AND ordinal=1` from `tessera_links`. Outbound for the first subject fails with `integrity`, but inbound for revision 1 returns no links.
+2. Delete `tessera_names` entries for sequence 2. Exact `Straße` returns no items. Both empty queries report the unchanged timestamp and indexed sequence 3. Calling `rebuildDiscoveryIndex(client)` from the PostgreSQL module restores both results.
+3. Point the first head back to revision 1 and sequence 1. Head, subject outbound, type and matching name reads all reject it. Delete that head instead. Point lookup still rejects it, but type lists only sequence 3, even after rebuilding. Restoring the saved head restores the original dump.
+
+**Freshness and remedy.** A malformed time failed, while SQL NULL on the populated store remained visible as an unknown time, consistent with `test/discovery-upgrade.test.mjs:207-217`. A wrong sequence blocked discovery and the next append. Document that a matching watermark only checks progress. Provide a maintenance check under the writer lock comparing latest subjects and expected postings with stored heads and postings. Report missing or inconsistent heads separately and require verified head restoration before declaring recovery. Use the existing transactional rebuild for names, links and state. Keep full reconciliation off the public read path.
+
+## Resolved findings
+
+**H1 — retained v1 writer.** `src/persistence/postgres/migrations.ts:58-100,152-170`, `src/persistence/postgres/index.ts:60-68,245-253`, `src/persistence/postgres/discovery.ts:59-80,179-195`. A writer that could bypass projection would leave invisible records and a later write might mask the gap. I built the actual parent and F separately and opened both versions over one PGlite client. I used the parent store’s transaction API and the conformance helper to append whole operations, including events and ledger entries.
+
+- The parent wrote sequences 1 and 2. F refused the pending upgrade with `migrate:false`. Opening normally backfilled through 2. The retained parent’s append at 3 failed with `integrity`, SQLSTATE `23502`. The dump and head page including freshness were unchanged. F successfully wrote 3 and advanced to 3.
+- I also interleaved three real clients on a second fresh PostgreSQL 17.5 cluster using promises at writer lock requests. A v1 transaction held the lock while F requested migration. I let that writer commit, paused F after lock acquisition, started a second retained v1 writer and released F to complete migration. Backfill included sequence 1. The second v1 writer received 23502, leaving exactly one whole operation. F then appended at 2, and the shared name returned [1, 2] with watermark 2.
+- As a control only in the disposable database, I temporarily restored a default of 2 on `index_version`, let the retained writer commit 4, then dropped the default again. F rejected discovery and the append at 5. After rebuilding, name lookup found 4 and F committed 5. This checks both the read guard and the conditional watermark update independently of the fence.
+- The fix gives existing rows version 2, then drops the default while retaining NOT NULL and the version check. F supplies 2 explicitly. Old inserts omit it. The update requires the prior watermark to equal the first new sequence minus one. No further remedy indicated for H1. Follow the documented writer shutdown during upgrade.
+
+**M1 — insensitive names and aliases.** `src/persistence/discovery.ts:42-69,138-159`, `src/persistence/discovery-memory.ts:76-97`, `src/persistence/postgres/discovery.ts:37-57,231-235`. Inconsistent keys could lose ambiguous matches. My pre-upgrade head had name `Café` and aliases `Σ`, `Straße`, `STRASSE`. The F write had name `STRASSE` and aliases including `ς` and decomposed Café. Exact decomposed Café returned [2, 3]. Exact Straße returned [2]. Insensitive Σ, σ, ς, Straße, STRAẞE and strasse each returned [2, 3] once per head. A one-item σ page continued with ς and rejected an exact-mode continuation. The historical name no longer matched. Both adapters share per-model deduplication and NFC, with lower/upper/lower then NFC in insensitive mode. The documented rule also merges dotless i with i and ﬁ with fi. No further remedy indicated for the requested cases.
+
+## Store review
+
+- **Public surface and authority.** `src/persistence/contracts.ts:398-466` adds optional discovery to snapshots. The helper at `src/persistence/discovery.ts:163-167` rejects unsupported readers without scanning. Existing readers and bulk APIs remain available. The write and archive authorization checks at `src/persistence/operations.ts:252-275` and `src/persistence/export.ts:218-245` are unchanged. No new grant, redaction or admission logic. I confirmed no diff in contracts under `src/contracts/`, authorization, validation, operations, archive, limits, canonicalization, pg client or `src/cli/verify.ts`.
+- **Semantics.** History returned [1, 2] while the subject head returned [2]. Revision lookup includes superseded records. Type and name list current heads. `src/persistence/references.ts:19-137` distinguishes literal subject targets from revision pins. Outbound follows a head or the specified revision. Inbound retains historical sources. Field paths preserve array positions and repeated occurrences. Unresolved descriptions, prose, acquisition keys, external evidence and own identities create no inferred links. Change evidence revision IDs do create links. No target existence or transitive resolution is assumed.
+- **Independent traversal check.** I parsed 45 valid fixtures across all 11 stored types. Using the existing field vocabulary at `src/persistence/validation.ts:10-35`, I recursively constructed expected pointer, kind and value triples, excluding own subject keys and unresolved model IDs. I staged each fixture separately on memory and PGlite and rolled back after checking. All 208 occurrences per adapter agreed with revision outbound, subject outbound and grouped reverse lookups, paged two at a time.
+- **Pagination.** `src/persistence/discovery.ts:79-125` rejects malformed queries and noninteger or out-of-range limits. Points reject page options. Lists default to 25, allow 1–100 and fetch one extra. The exclusive order is sequence, then one-based ordinal for links. The versioned cursor binds normalized criteria and position, allowing limit changes. It is a checksum, carries no authority and does not freeze a snapshot across calls. Tests cover misses, exact ends, changed limits, repeated targets, malformed and cross-query cursors.
+- **Read cost.** `src/persistence/discovery-memory.ts:17-31,106-140` uses maps and binary search. SQL provides unique point keys and ordered history, type, name, inbound and outbound indexes, then hydrates bounded sequences and checks digests and selected fields. The maximum sequence and latest per subject have backward index paths. PGlite EXPLAIN tests at `test/discovery-postgres.test.mjs:123-150` and `test/discovery-upgrade.test.mjs:147-171` discourage sequential scans to demonstrate available plans. Actual planner choices vary. Projection may inspect a full selected source record. Memory writes copy posting arrays.
+- **Atomicity and recovery.** Memory publishes staged state only on success (`src/persistence/memory-store.ts:178-218`). SQL appends revisions, final heads, replacement name keys, historical edges and watermark in the same writer transaction. Caught append errors poison it. Readers use repeatable-read snapshots. The v1 migration object matched the real parent. Migration v2 serializes migration and writer access, replays contiguous rows in batches of 100, installs the fence and records completion in one transaction. The test at `test/discovery-postgres.test.mjs:170-198` breaks row 101, verifies rollback to v1, repairs and resumes across the batch boundary. Authorized restore into an empty store reuses append projection in the import transaction. The archive CLI validates and replays the export in memory and labels its last ledger time separately. A failed rebuild rolls back prior deletions. Rebuild leaves heads, revisions, ledger and events untouched.
+- **Retry fixture.** The only change in `test/postgres/concurrency.test.mjs:140-141` adds the required column and literal 2. All eight bindings and the assertions at lines 152–213 are preserved. The live test observed one server 40001, two attempts in distinct transactions, final probe value 2 and the expected complete revision, head, operation and event state. This direct SQL fixture bypasses projection and leaves the watermark at 1 for two revisions in its isolated schema. It tests the production retry loop, without proving projection retry. I separately injected a single 40001 immediately after the watermark UPDATE returned on PGlite, through the real store transaction API. Both callback attempts saw an empty store at entry with watermark zero and null time. After two attempts and two updates, exactly one revision, head, event and ledger entry persisted, with one name hit, one inbound hit and watermark 1. Keep a regression like this alongside the real server test. The injected failure is distinct from the live server error.
+
+## Reproduction and checks
+
+| Object | Commit | Tree |
+|---|---|---|
+| Tessera base and sole parent | `6edf37569d49f2f3fce18c3f9250a36b40b52e55` | `e75c05e7d82a05134905843a507532f90ca0eef7` |
+| Goal trunk | `6e069303deed3742f26bb7e4c871a4948e09c398` | `0db3e388e7be0c7edae4a24f197d46d2efb97967` |
+| F | `4e5fe678f63626b99fc10d405aeb4aab93f8c8ca` | `447d2c2f4d21cdcaffdc95ce9b64928254f7ab3a` |
+
+I fetched the pinned Tessera commit and checked both Git identities with `git rev-parse` against the supplied checkout and fetched base. I overlaid the 28 non-delivery paths via `git archive`, replayed the two specified fixture substitutions once and verified blob `dda5576a8d7f57e7a00f6a4b2abdcb164e5fec2f`. Staging the 29 paths in scratch and running `git write-tree` gave F’s tree. In trunk delivery/job4, `sha256sum -c SHA256SUMS` verified both bundle and patch. Fetching its bundle ref `refs/heads/job4` gave `351c5de4f2144a3786ded594c7c554facaae0285`. The prescribed `git cat-file commit FETCH_HEAD | sed … | git hash-object -t commit -w --stdin` replaced the tree and both timestamps (1798226272 → 1798228314). I verified F and its sole parent and checked out F detached. These checks and `git diff --check HEAD^ HEAD` exited 0.
+
+| Local check | Exit | Result |
+|---|---:|---|
+| `node -v`, `npm -v` | 0 | v24.21.0, 11.19.0 |
+| `npm run install:offline`, `npm run build` in each worktree | 0 | Vendored install and TypeScript compilation succeeded |
+| `node --test --test-concurrency=1 test/discovery-*.test.mjs` | 0 | 60 passed, 0 failed or skipped |
+| `node ../probe.mjs`, `node ../edges.mjs` | 0 | Scratch-only two-version, damage, recovery and fixture assertions above |
+| `bash ../live.sh` running `SHOW server_version` and `npm run test:postgres` | 0 | PostgreSQL 17.5, 63 passed, 0 failed or skipped, including retry |
+| `node ../retry.mjs` | 0 | PGlite projection rollback and retry with one injected failure |
+| `bash ../race.sh` running `node ../race.mjs` | 0 | Live mixed-version lock ordering, backfill, old-writer rejection and subsequent F write |
+| `bash ../plans.sh`, `bash ../skew.sh`, `bash ../skew2.sh`, `bash ../skew3.sh`, `bash ../scale.sh`, `bash ../expr.sh`, `bash ../first.sh` | 0 | Local PostgreSQL 17.5 EXPLAIN ANALYZE probes for all query kinds, target distributions, scale and alternative plans |
+| `TESSERA_STRICT_RUNTIME=1 npm run check` on F | 1 | Install, typecheck and build passed. 1,230 tests, 1,229 passed, 1 failed, 0 skipped or cancelled |
+| `TESSERA_STRICT_RUNTIME=1 npm run check -- test/pg-client-socket.test.mjs` on F | 1 | 1 failed in isolation |
+| `node --test test/pg-client-socket.test.mjs` on parent and F | 1 each | Same single-file abort on both, also with `NODE_USE_ENV_PROXY=0` |
+| `TESSERA_STRICT_RUNTIME=1 npm run check` on parent | 1 | 1,099 tests, 1,098 passed, 1 failed, 0 skipped |
+| `python3 -B ../compare.py` | 0 | Compared completed spec output by test name and multiplicity, excluding 13 suite headings per run. All 1,099 original cases retained, 131 additions |
+
+**Strict failure.** `test/pg-client-socket.test.mjs:1:1` was reported at file level with SIGABRT. Node reported an internal assertion in `node::InternalCallbackScope::Close()` at `../src/api/callback.cc:165`, checking that the execution async ID was zero. The socket suite and `src/persistence/pg-client.ts` are unchanged. This is reproducible on the parent. I have no evidence of a new store regression behind it. Keep the failure visible and investigate the runtime and socket fixture independently. Do not count the strict run as green.
+
+All custom probes ran outside F in disposable scratch. The initial tool bootstrap exited 254 when npm resolved the incomplete overlay’s absent vendor tarballs. Installing the pinned tools with a separate scratch package and explicit prefix succeeded. The disposable live fixtures used `@embedded-postgres/linux-x64@17.5.0-beta.15`, a fresh private database per run and shutdown on exit. No connection data is included. Final Git checks confirmed clean detached worktrees and unchanged F identity. Counts overlap between focused and full tests. The PGlite experiment was sequential. The live mixed-version check exercised one controlled ordering. I did not measure production-scale latency or exhaust concurrent schedules. All evidence is local.

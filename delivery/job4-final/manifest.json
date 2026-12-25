@@ -1,0 +1,174 @@
+{
+  "base": {
+    "commit": "6edf37569d49f2f3fce18c3f9250a36b40b52e55",
+    "tree": "e75c05e7d82a05134905843a507532f90ca0eef7"
+  },
+  "trunk": {
+    "commit": "6e069303deed3742f26bb7e4c871a4948e09c398",
+    "tree": "0db3e388e7be0c7edae4a24f197d46d2efb97967"
+  },
+  "product": {
+    "commit": "4e5fe678f63626b99fc10d405aeb4aab93f8c8ca",
+    "tree": "447d2c2f4d21cdcaffdc95ce9b64928254f7ab3a",
+    "soleParent": "6edf37569d49f2f3fce18c3f9250a36b40b52e55",
+    "message": "Add public indexed discovery and read-only inspect CLI for stored records"
+  },
+  "changedFiles": [
+    "docs/persistence/README.md",
+    "package-lock.json",
+    "package.json",
+    "src/cli/inspect-options.ts",
+    "src/cli/inspect.ts",
+    "src/persistence/contracts.ts",
+    "src/persistence/discovery-memory.ts",
+    "src/persistence/discovery.ts",
+    "src/persistence/index.ts",
+    "src/persistence/memory-store.ts",
+    "src/persistence/postgres/discovery.ts",
+    "src/persistence/postgres/index.ts",
+    "src/persistence/postgres/migrations.ts",
+    "src/persistence/postgres/rows.ts",
+    "src/persistence/references.ts",
+    "test/discovery-compat.test.mjs",
+    "test/discovery-fold.test.mjs",
+    "test/discovery-memory.test.mjs",
+    "test/discovery-postgres.test.mjs",
+    "test/discovery-references.test.mjs",
+    "test/discovery-upgrade.test.mjs",
+    "test/inspect-options.test.mjs",
+    "test/inspect.test.mjs",
+    "test/persistence-postgres.test.mjs",
+    "test/postgres/concurrency.test.mjs",
+    "test/postgres/conformance.test.mjs",
+    "test/support/persistence/conformance.mjs",
+    "test/support/persistence/discovery-conformance.mjs",
+    "test/toolchain.test.mjs"
+  ],
+  "artifacts": [
+    {
+      "path": "delivery/job4-final/tessera-job4.bundle",
+      "bytes": 64067,
+      "sha256": "c3c7cf5d5a3fea942ae6f725ecb3dffa7543cc08ce10fbf0101c6a1648912105"
+    },
+    {
+      "path": "delivery/job4-final/tessera-job4.patch",
+      "bytes": 200626,
+      "sha256": "003d0e8e9a81d339a99bcf73ab60123d886e8edab81fa04a463e8847aac063ca"
+    },
+    {
+      "path": "delivery/job4-final/SHA256SUMS",
+      "bytes": 171,
+      "sha256": "81ba1466126621bb227e5b92d2dd428e7677a7b3a2cf269f15b621f24b393007"
+    }
+  ],
+  "bundleRef": "refs/heads/job4",
+  "bundlePrerequisites": [
+    "6edf37569d49f2f3fce18c3f9250a36b40b52e55"
+  ],
+  "replays": {
+    "bundle": {
+      "commit": "4e5fe678f63626b99fc10d405aeb4aab93f8c8ca",
+      "tree": "447d2c2f4d21cdcaffdc95ce9b64928254f7ab3a",
+      "parent": "6edf37569d49f2f3fce18c3f9250a36b40b52e55",
+      "status": ""
+    },
+    "patch": {
+      "commit": "4e5fe678f63626b99fc10d405aeb4aab93f8c8ca",
+      "tree": "447d2c2f4d21cdcaffdc95ce9b64928254f7ab3a",
+      "parent": "6edf37569d49f2f3fce18c3f9250a36b40b52e55",
+      "status": ""
+    }
+  },
+  "variables": {
+    "B": "6edf37569d49f2f3fce18c3f9250a36b40b52e55",
+    "T": "6e069303deed3742f26bb7e4c871a4948e09c398",
+    "F": "4e5fe678f63626b99fc10d405aeb4aab93f8c8ca",
+    "R": "447d2c2f4d21cdcaffdc95ce9b64928254f7ab3a",
+    "P": "test/postgres/concurrency.test.mjs",
+    "D": "delivery/job4-final"
+  },
+  "commands": [
+    {
+      "context": "base",
+      "command": "git -c credential.helper= fetch --no-tags https://github.com/khaed1/Tessera.git $B && git show -s --format=\"%H %T\" FETCH_HEAD && git checkout -q --detach $B",
+      "exit": 0,
+      "result": "Pinned commit and tree matched."
+    },
+    {
+      "context": "trunk",
+      "command": "git -c credential.helper= fetch --no-tags https://github.com/identity-md-launches/goal-3897-tessera-job-4.git $T && git show -s --format=\"%H %T\" FETCH_HEAD && git checkout -q --detach $T",
+      "exit": 0,
+      "result": "Pinned commit and tree matched."
+    },
+    {
+      "context": "scratch",
+      "command": "git -C trunk ls-files -- . ':!delivery/' > paths && git -C trunk archive $T -- . ':!delivery/' | tar -xf - -C base",
+      "exit": 0,
+      "result": "28 tracked paths overlaid."
+    },
+    {
+      "context": "base",
+      "command": "sed -i '140s/sha256, canonical)/sha256, canonical, index_version)/;141s/\\$7,\\$8)/$7,$8,2)/' \"$P\" && git hash-object \"$P\"",
+      "exit": 0,
+      "result": "dda5576a8d7f57e7a00f6a4b2abdcb164e5fec2f"
+    },
+    {
+      "context": "base",
+      "command": "echo \"$P\" >> ../paths && git add --pathspec-from-file=../paths && git write-tree",
+      "exit": 0,
+      "result": "447d2c2f4d21cdcaffdc95ce9b64928254f7ab3a"
+    },
+    {
+      "context": "trunk/delivery/job4",
+      "command": "sha256sum -c SHA256SUMS",
+      "exit": 0,
+      "result": "Both original files OK."
+    },
+    {
+      "context": "base",
+      "command": "git fetch ../trunk/delivery/job4/tessera-job4.bundle refs/heads/job4 && git rev-parse FETCH_HEAD",
+      "exit": 0,
+      "result": "351c5de4f2144a3786ded594c7c554facaae0285"
+    },
+    {
+      "context": "base",
+      "command": "git cat-file commit FETCH_HEAD | sed -e '1s/.*/tree 447d2c2f4d21cdcaffdc95ce9b64928254f7ab3a/' -e 's/1798226272/1798228314/g' | git hash-object -t commit -w --stdin",
+      "exit": 0,
+      "result": "4e5fe678f63626b99fc10d405aeb4aab93f8c8ca"
+    },
+    {
+      "context": "base",
+      "command": "git checkout -q --detach $F && git show -s --format=\"%H %T %P%n%B\" HEAD && git log -1 --format=%B | git interpret-trailers --parse",
+      "exit": 0,
+      "result": "Sole parent B. No trailers."
+    },
+    {
+      "context": "base",
+      "command": "git diff --name-only $B $F | diff -u <(LC_ALL=C sort ../paths) - && git diff --check $B $F",
+      "exit": 0,
+      "result": "Exactly 29 paths. No delivery files or whitespace errors."
+    },
+    {
+      "context": "scratch",
+      "command": "git -C base show \"$F:$P\" > \"../../$P\" && cmp \"base/$P\" \"../../$P\"",
+      "exit": 0,
+      "result": "Complete fixture copied. All 29 overlay files also compared equal to F."
+    },
+    {
+      "context": "scratch",
+      "command": "git -C base update-ref refs/heads/job4 \"$F\"\ngit -C base bundle create \"../../../$D/tessera-job4.bundle\" refs/heads/job4 \"^$B\"\ngit -C base format-patch --binary -1 \"$F\" --stdout > \"../../$D/tessera-job4.patch\"\n(cd \"../../$D\" && sha256sum tessera-job4.bundle tessera-job4.patch > SHA256SUMS && sha256sum -c SHA256SUMS && wc -c * && cat SHA256SUMS)",
+      "exit": 0,
+      "result": "Single packaging pass. Both hashes verified."
+    },
+    {
+      "context": "scratch",
+      "command": "for repo in bundle-replay patch-replay; do\n git init -q \"$repo\"\n git -C \"$repo\" fetch -q --no-tags ../base \"$B\"\n git -C \"$repo\" checkout -q --detach \"$B\"\n test \"$(git -C \"$repo\" rev-parse HEAD)\" = \"$B\"\n test -z \"$(git -C \"$repo\" status --porcelain)\"\n test -z \"$(git -C \"$repo\" rev-list --all --not \"$B\")\"\n test \"$(echo \"$F\" | git -C \"$repo\" cat-file --batch-check)\" = \"$F missing\"\ndone\n(\n cd bundle-replay\n file=\"../../../$D/tessera-job4.bundle\"\n git bundle verify \"$file\"\n test \"$(git bundle list-heads \"$file\")\" = \"$F refs/heads/job4\"\n test \"$(sed -n '2s/^-\\([0-9a-f]*\\) .*/\\1/p;3q' \"$file\")\" = \"$B\"\n git fetch \"$file\" refs/heads/job4\n git checkout -q --detach FETCH_HEAD\n test \"$(git rev-parse HEAD)\" = \"$F\"\n)\n(\n cd patch-replay\n export GIT_COMMITTER_NAME=\"$(git -C ../base show -s --format=%cn \"$F\")\"\n export GIT_COMMITTER_EMAIL=\"$(git -C ../base show -s --format=%ce \"$F\")\"\n export GIT_COMMITTER_DATE=\"$(git -C ../base show -s --format=%cI \"$F\")\"\n git am \"../../../$D/tessera-job4.patch\"\n)\nfor repo in bundle-replay patch-replay; do\n git -C \"$repo\" show -s --format='%H %T %P'\n test \"$(git -C \"$repo\" show -s --format='%T %P')\" = \"$R $B\"\n test -z \"$(git -C \"$repo\" status --porcelain --untracked-files=all)\"\n git -C \"$repo\" fsck --strict --no-dangling\ndone",
+      "exit": 0,
+      "result": "Separate clean repositories started at B without F. Bundle verified with one ref and only B required. Both replays recovered F and passed strict fsck. Both porcelain outputs empty."
+    }
+  ],
+  "limits": [
+    "Packaging only. No runtime checks, live PostgreSQL tests, independent review or hosted CI results are asserted.",
+    "The bundle requires the base history. The patch replay used the frozen committer metadata from F. Other committer metadata may change the commit ID while preserving the tree."
+  ]
+}
