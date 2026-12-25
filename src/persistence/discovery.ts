@@ -121,10 +121,23 @@ export interface DiscoveryProjection {
   readonly links: readonly DiscoveryLink[];
 }
 
+/**
+ * The string entries of a model's name and alternativeNames, in record order.
+ * The structural store accepts partial records (canonical validation belongs to
+ * the write and archive services), so an absent or non-string name and a missing,
+ * non-array or mixed alternativeNames contribute nothing: no name is invented.
+ */
+function modelNames(record: StoredRevision["record"]): string[] {
+  if (record.recordType !== "model") return [];
+  const { name, alternativeNames } = record as { readonly name?: unknown; readonly alternativeNames?: unknown };
+  const entries = Array.isArray(alternativeNames) ? [name, ...alternativeNames] : [name];
+  return entries.filter((entry): entry is string => typeof entry === "string");
+}
+
 /** Only names describe heads. Edges belong to the exact revision that recorded them. */
 export function projectDiscovery(row: StoredRevision): DiscoveryProjection {
   const { sequence, subjectId, revisionId, record } = row;
-  const names = record.recordType === "model" ? [record.name, ...(record.alternativeNames ?? [])] : [];
+  const names = modelNames(record);
   const keys = (match: NameMatch) => [...new Set(names.map(name => modelNameKey(name, match)))];
   return {
     names: { exact: keys("exact"), insensitive: keys("insensitive") },
