@@ -25,12 +25,12 @@ import {
 } from "../contracts.js";
 import { canonicalDigest, canonicalize, sha256Hex } from "../jcs.js";
 import { prepareDiscovery } from "../discovery.js";
-import { discoverPostgres, indexRevisions } from "./discovery.js";
+import { discoverPostgres, indexRevisions, INDEX_VERSION } from "./discovery.js";
 import { decodeRevision, insertAll, parse, REVISION_COLUMNS, toInteger, type RevisionColumns } from "./rows.js";
-import { migrateSchema, MIGRATIONS } from "./migrations.js";
+import { migrateSchema, MIGRATIONS, rebuildDiscoveryIndex } from "./migrations.js";
 import { inTransaction, integrity, READER, WRITER, type Session } from "./sql.js";
 
-export { MIGRATIONS };
+export { MIGRATIONS, rebuildDiscoveryIndex };
 
 // ---------------------------------------------------------------------------
 // Values in and out of SQL
@@ -59,9 +59,11 @@ function encode<T>(row: T): { text: string; copy: T } {
 
 // Row sets travel as one JSON text parameter: the statement text stays constant for any
 // number of rows, and drivers differ in how they encode SQL arrays.
+// index_version declares that this transaction also maintains the discovery index, as
+// insertRevisions does. Code from before migration v2 does not name the column and is refused.
 const INSERT_REVISIONS = `INSERT INTO tessera_revisions
-  (sequence, revision_id, subject_key, record_type, previous_revision_id, operation_ref, sha256, canonical)
-SELECT sequence, revision_id, subject_key, record_type, previous_revision_id, operation_ref, sha256, canonical
+  (sequence, revision_id, subject_key, record_type, previous_revision_id, operation_ref, sha256, canonical, index_version)
+SELECT sequence, revision_id, subject_key, record_type, previous_revision_id, operation_ref, sha256, canonical, ${INDEX_VERSION}
 FROM json_to_recordset($1::text::json) AS r (sequence bigint, revision_id text, subject_key text, record_type text,
   previous_revision_id text, operation_ref text, sha256 text, canonical text)`;
 const UPSERT_HEADS = `INSERT INTO tessera_heads (subject_key, subject_id, record_type, revision_id, sequence)

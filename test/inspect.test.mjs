@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -202,6 +202,52 @@ test("invalid archive layout, encoding and contents are usage errors", async () 
   checkFailure(args, 4);
   await writeFile(join(broken, "private"), "");
   checkFailure(args, 4);
+});
+
+test("inspect checks the combined archive size before decoding and leaves files untouched", async () => {
+  const path = join(root, "private-large");
+  const args = ["--archive", path, "--type", "model"];
+  await archive(path, []);
+  // Invalid UTF-8 in the first file distinguishes reaching the decoder (4)
+  // from failing preflight (5), without reading the large sparse files.
+  await writeFile(join(path, "manifest.json"), Buffer.of(255));
+  const half = 128 * 1024 * 1024;
+  const revisions = join(path, "revisions.jsonl");
+  await truncate(join(path, "operations.jsonl"), half);
+  await truncate(revisions, half - 1);
+  async function snapshot() {
+    return Promise.all((await readdir(path)).sort().map(async name => {
+      const { size, mtimeNs, ctimeNs } = await stat(join(path, name), { bigint: true });
+      return { name, size, mtimeNs, ctimeNs };
+    }));
+  }
+  const atLimit = await snapshot();
+  assert.equal(atLimit.reduce((sum, file) => sum + file.size, 0n), 268435456n);
+  checkFailure(args, 4);
+  assert.deepEqual(await snapshot(), atLimit);
+  await truncate(revisions, half);
+  const over = await snapshot();
+  assert.equal(over.reduce((sum, file) => sum + file.size, 0n), 268435457n);
+  checkFailure(args, 5);
+  assert.match(run(args, 5).stderr, /store-error.*256 MiB/);
+  assert.deepEqual(await snapshot(), over);
+});
+
+test("inspect validates authority ports and every decoded port override before connecting", () => {
+  const args = ["--postgres", "--type", "model"];
+  const base = "postgresql://private@localhost";
+  const db = "/db?host=" + encodeURIComponent(missing);
+  for (const port of ["abc", "5432x", "0", "65536", "-1", "1.5", "1e2", ""]) {
+    checkFailure(args, 4, base + ":" + port + db + "&port=5432");
+    checkFailure(args, 4, base + db + "&port=" + port);
+  }
+  for (const query of ["port=abc&port=5432", "port=5432&port=abc", "p%6Frt=12%78", "port=%2B1"]) {
+    checkFailure(args, 4, base + db + "&" + query);
+  }
+  if (process.platform !== "win32") {
+    checkFailure(args, 5, base + ":1" + db + "&port=65535&port=1");
+    checkFailure(args, 5, base + ":65535" + db);
+  }
 });
 
 test("PostgreSQL URL errors and an unreachable Unix socket never expose connection details", () => {

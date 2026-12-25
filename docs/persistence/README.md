@@ -45,8 +45,10 @@ async function models(store, name, cursor) {
 | `--incoming` with subject or revision | `kind: "inbound", targetKind, id` | References to that literal target from any revision |
 
 Names and `alternativeNames` match exactly after NFC normalization. Use
-`--ignore-case` (`match: "insensitive"`) for Unicode lowercasing followed by
-NFC. There is no fuzzy search. Links follow one hop. Choose `--subject` or
+`--ignore-case` (`match: "insensitive"`) to apply the same Unicode operations
+to both names in order — NFC, lowercase, uppercase, lowercase, NFC. This also
+matches dotless `ı` with `i` and the ligature `ﬁ` with `fi`. There is no fuzzy
+search. Links follow one hop. Choose `--subject` or
 `--revision` (`targetKind` of `"subject"` or `"revision"`). Each link names
 the source subject and revision, the JSON Pointer `field` and the target
 `kind` and `id`. The target need not be present.
@@ -69,9 +71,15 @@ transaction as revisions and can be rebuilt from them during migration or
 restore. `index.indexedThrough` is the indexed revision sequence.
 `--postgres` uses only the PostgreSQL URL in `TESSERA_PG_URL`, never echoes
 it and never runs migrations. It reports the store's `index.updatedAt`.
-Archive inspection validates the entire export in memory using default
-[limits](limits.md), then indexes its revisions in a temporary memory store.
-It leaves the directory unchanged and needs no restore grant. For archives,
+If supplied, the authority port and every `port` query parameter must each
+contain only decimal digits and represent a value from 1 through 65535.
+
+Each `--archive` call, even for a single page, validates and replays the
+entire export in memory using default [limits](limits.md) and builds a
+temporary index. Before reading file contents, `inspect` sums the sizes of
+the manifest and three data files. A total above 256 MiB (268,435,456 bytes)
+causes a store failure (exit **5**). Keep the export unchanged during the read.
+Inspection leaves the directory unchanged and needs no restore grant. For archives,
 `timeBasis: "source-ledger"` means `index.updatedAt` comes from the last
 operation's `committedAt` in ledger order. That clock can move backwards.
 It says nothing about the time of export, index reconstruction or later
@@ -228,6 +236,9 @@ Re-run it, and `npm run test:postgres`, when upgrading pg. The live suite covers
 silent drops with a TCP relay that stops forwarding both ways without closing
 either socket: after the lock, during a running statement and after COMMIT,
 with a connection string that tries to disable both server bounds.
+
+Stop all writers running older code before upgrading to schema v2. After the
+upgrade the database rejects their appends. Resume writes with v2-aware code.
 
 Opening applies ordered migrations under a transaction advisory lock, recording
 each version, name and SQL digest in the same transaction. Use `migrate: false`

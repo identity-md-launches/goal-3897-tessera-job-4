@@ -7,8 +7,8 @@
  */
 import type { Migration, SqlClient } from "../contracts.js";
 import { sha256Hex } from "../jcs.js";
-import { backfillDiscovery } from "./discovery.js";
-import { inTransaction, integrity, READER, type Session } from "./sql.js";
+import { backfillDiscovery, rebuildDiscovery } from "./discovery.js";
+import { inTransaction, integrity, READER, WRITER, type Session } from "./sql.js";
 
 /**
  * In `sql` every statement ends with ";" at the end of a line, and no other line
@@ -84,9 +84,20 @@ CREATE TABLE tessera_discovery (
   indexed_through bigint NOT NULL
 );
 INSERT INTO tessera_discovery VALUES (1, NULL, 0);
+ALTER TABLE tessera_revisions ADD COLUMN index_version integer NOT NULL DEFAULT 2 CHECK (index_version = 2);
+ALTER TABLE tessera_revisions ALTER COLUMN index_version DROP DEFAULT;
 `,
   }),
 ]);
+
+/**
+ * The last two statements of the discovery migration are its writer fence. A store
+ * opened before the migration still appends with the v1 statement, which leaves out
+ * index_version: with no default to fall back on, NOT NULL refuses the row and with it
+ * the whole transaction. Existing rows get the value without being rewritten.
+ * They run after the backfill, because ALTER TABLE makes readers wait until COMMIT.
+ */
+const FENCE_STATEMENTS = 2;
 
 const HISTORY_EXISTS = "SELECT to_regclass('tessera_schema_migrations') IS NOT NULL AS present";
 const CREATE_HISTORY = `CREATE TABLE tessera_schema_migrations (
@@ -145,16 +156,32 @@ export async function migrateSchema(
         const [table] = await session.query<{ present: boolean }>(HISTORY_EXISTS);
         if (!table.present) await session.query(CREATE_HISTORY);
       }
-      for (const statement of statementsOf(next.sql)) await session.query(statement);
       // Only the built-in discovery migration needs a data pass. Custom
       // migrations may use the same version number with unrelated DDL.
       const discovery = MIGRATIONS[1];
-      if (next.version === discovery.version && next.name === discovery.name && next.sql === discovery.sql) {
-        await backfillDiscovery(session);
-      }
+      const indexing = next.version === discovery.version && next.name === discovery.name && next.sql === discovery.sql;
+      const statements = statementsOf(next.sql);
+      const fence = indexing ? statements.splice(-FENCE_STATEMENTS) : [];
+      for (const statement of statements) await session.query(statement);
+      if (indexing) await backfillDiscovery(session);
+      for (const statement of fence) await session.query(statement);
       await session.query("INSERT INTO tessera_schema_migrations (version, name, sha256) VALUES ($1, $2, $3)",
         [next.version, next.name, sha256Hex(next.sql)]);
       return true;
     });
   } while (applied);
+}
+
+/**
+ * Recovery for an index that reads or appends report as inconsistent: replaces its names,
+ * links and state with what the stored revisions say, in one transaction under the
+ * writer lock. Revisions, heads, operations and events are only read, never changed, so
+ * a damaged record or head is still an error. Applies no migration.
+ */
+export async function rebuildDiscoveryIndex(client: SqlClient, retries = 3): Promise<void> {
+  await inTransaction(client, WRITER, retries, async (session) => {
+    const pending = await nextPending(session, MIGRATIONS);
+    if (pending !== undefined) throw integrity(`migration ${pending.version} has not been applied`);
+    await rebuildDiscovery(session);
+  });
 }

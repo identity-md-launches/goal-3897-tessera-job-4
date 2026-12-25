@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { access, constants, opendir } from "node:fs/promises";
+import { access, constants, lstat, opendir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   createMemoryStore, createPgSqlClient, discover, openPostgresStore, prepareDiscovery,
@@ -31,6 +31,9 @@ function discoveryQuery(input: InspectQuery): DiscoveryQuery {
 }
 
 class UsageError extends Error {}
+class ArchiveTooLarge extends Error {}
+
+const ARCHIVE_LIMIT_MIB = 256;
 
 // Only failures during input validation are usage errors. Store failures
 // (including a pending migration) must retain their separate exit status.
@@ -42,6 +45,10 @@ function validate<T>(parse: () => T): T {
   }
 }
 
+function validPort(port: string): boolean {
+  return /^[0-9]+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535;
+}
+
 function postgresUrl(): string {
   const value = process.env.TESSERA_PG_URL;
   if (!value || /[\s\p{Cc}#\\]/u.test(value)) throw new UsageError();
@@ -49,6 +56,10 @@ function postgresUrl(): string {
   if (authority === undefined || authority.endsWith(":")) throw new UsageError();
   return validate(() => {
     const url = new URL(value);
+    // pg accepts query overrides. Check every occurrence, including shadowed values.
+    if ((url.port && !validPort(url.port)) || !url.searchParams.getAll("port").every(validPort)) {
+      throw new UsageError();
+    }
     // URL alone accepts malformed percent escapes. pg decodes them on connect.
     if (decodeURIComponent(value).includes("\0") || !(url.hostname || url.searchParams.get("host"))) {
       throw new UsageError();
@@ -57,7 +68,21 @@ function postgresUrl(): string {
   });
 }
 
+async function checkArchiveSize(directory: string): Promise<void> {
+  let bytes = 0;
+  let count = 0;
+  for await (const entry of await opendir(directory)) {
+    // Both layouts contain a manifest and three data files.
+    if (++count > 4 || !entry.isFile()) throw new UsageError();
+    const file = await lstat(join(directory, entry.name));
+    if (!file.isFile()) throw new UsageError();
+    bytes += file.size;
+    if (bytes > ARCHIVE_LIMIT_MIB * 1024 * 1024) throw new ArchiveTooLarge();
+  }
+}
+
 async function fromArchive(directory: string, query: DiscoveryQuery): Promise<DiscoveryResult> {
+  await checkArchiveSize(directory);
   const archive = await readArchiveDir(directory).catch(async () => {
     // readArchiveDir folds I/O errors into archive-invalid. Recheck directory
     // and file access only on failure, without following non-file entries.
@@ -117,10 +142,11 @@ function report(source: InspectSource, result: DiscoveryResult, json: boolean): 
   return lines.join("\n");
 }
 
-function failure(json: boolean, usage: boolean): void {
+function failure(json: boolean, usage: boolean, oversized = false): void {
   const exitCode = usage ? INSPECT_EXIT_CODES.usage : INSPECT_EXIT_CODES.store;
   const reasonCode = usage ? "bad-usage" : "store-error";
-  console.error(usage ? inspectUsage : "inspect: store-error");
+  const detail = oversized ? ` (archive exceeds ${ARCHIVE_LIMIT_MIB} MiB)` : "";
+  console.error(usage ? inspectUsage : "inspect: store-error" + detail);
   if (json) console.log(encode({ toolId: TOOL_ID, reasonCode, exitCode }));
   process.exitCode = exitCode;
 }
@@ -139,6 +165,6 @@ else {
     console.log(report(source, result, json));
     process.exitCode = INSPECT_EXIT_CODES.success;
   } catch (error) {
-    failure(json, error instanceof UsageError);
+    failure(json, error instanceof UsageError, error instanceof ArchiveTooLarge);
   }
 }

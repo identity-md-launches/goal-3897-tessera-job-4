@@ -141,6 +141,56 @@ export function discoveryConformance(it, { dump, revisionRow, reopen }) {
     });
   });
 
+  it("discovery ignores case across sigma, sharp s and accent forms while exact mode does not", async store => {
+    const groups = [["Σ", "σ", "ς"], ["ΟΔΟΣ", "οδος", "οδοσ"], ["Straße", "STRAẞE", "STRASSE"], ["ß", "ẞ", "SS"],
+      ["ı", "i", "I"], ["ﬁne", "FINE", "fine"]];
+    const spellings = groups.flat();
+    const rows = spellings.map((name, i) => row(i + 1, { ...model(i + 1), name, alternativeNames: [] }));
+    const composed = row(rows.length + 1, { ...model(101), name: "Émile ΐ", alternativeNames: [] });
+    const decomposed = row(rows.length + 2,
+      { ...model(102), name: "Émile ΐ".normalize("NFD"), alternativeNames: ["ÉMILE \u03aa\u0301"] });
+    const all = [...rows, composed, decomposed];
+    await store.transact(tx => tx.appendRevisions(all));
+    await store.read(async reader => {
+      for (const group of groups) {
+        const matches = rows.filter((_, i) => group.includes(spellings[i]));
+        for (const name of group) {
+          await complete(reader, named(name, "insensitive"), matches, all.length);
+          await complete(reader, named(name), [rows[spellings.indexOf(name)]], all.length);
+        }
+      }
+      for (const name of ["Émile ΐ", "Émile ΐ".normalize("NFD")]) {
+        await complete(reader, named(name), [composed, decomposed], all.length);
+        await complete(reader, named(name, "insensitive"), [composed, decomposed], all.length);
+      }
+      await complete(reader, named("ÉMILE \u03aa\u0301"), [decomposed], all.length);
+      await complete(reader, named("émile \u03aa\u0301", "insensitive"), [composed, decomposed], all.length);
+      for (const name of ["Emile ΐ", "Strase", "Οδο", "s"]) {
+        await complete(reader, named(name, "insensitive"), [], all.length);
+      }
+    });
+  });
+
+  it("discovery pages names and aliases that fold alike in stored order and binds cursors to the fold", async store => {
+    const a = row(1, { ...model(1), name: "Alias holder", alternativeNames: ["STRASSE", "Straße"] });
+    const other = row(2, { ...model(2), name: "Strase", alternativeNames: [] });
+    const b = row(3, { ...model(3), name: "Straße", alternativeNames: [] });
+    await store.transact(tx => tx.appendRevisions([a, other, b]));
+    await store.read(async reader => {
+      for (const name of ["straße", "STRASSE", "STRAẞE"]) {
+        await walk(reader, named(name, "insensitive"), [1, 1], [a, b], 3);
+      }
+      await complete(reader, named("STRASSE"), [a], 3);
+      await complete(reader, named("straße"), [], 3);
+    });
+    const { nextCursor: cursor } = await read(store, { ...named("Straße", "insensitive"), limit: 1 });
+    assert.equal(typeof cursor, "string");
+    assert.deepEqual((await read(store, { ...named("STRASSE", "insensitive"), cursor })).items, [b]);
+    for (const query of [named("Strase", "insensitive"), named("Straße"), named("strasse")]) {
+      await assert.rejects(read(store, { ...query, cursor }), invalid);
+    }
+  });
+
   it("discovery pages by sequence with exclusive cursors, lookahead and changing limits", async store => {
     const rows = Array.from({ length: 101 }, (_, i) => row(i + 1, model(i + 1)));
     await store.transact(tx => tx.appendRevisions(rows.slice(0, 100)));

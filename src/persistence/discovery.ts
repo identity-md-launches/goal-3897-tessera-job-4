@@ -39,9 +39,17 @@ function identifier(value: unknown, revision: boolean): string {
   return id;
 }
 
+/**
+ * The lookup key of a model name, for postings and queries on every adapter.
+ * Exact is NFC only. Insensitive is NFC, lower, upper, lower, NFC, using the
+ * locale-independent mappings. The first lower turns capital ẞ into ß, the upper joins
+ * σ with ς and expands ß to SS, and the last lower returns one form of each. The rule
+ * also joins dotless ı with i and the ligature ﬁ with fi. Accents stay significant.
+ */
 export function modelNameKey(value: string, match: NameMatch): string {
   const nfc = value.normalize("NFC");
-  return match === "exact" ? nfc : nfc.toLowerCase().normalize("NFC");
+  if (match === "exact") return nfc;
+  return nfc.toLowerCase().toUpperCase().toLowerCase().normalize("NFC");
 }
 
 function criteria(input: Record<string, unknown>): DiscoveryQuery {
